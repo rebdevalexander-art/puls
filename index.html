@@ -44,7 +44,7 @@ button,select,input{font:inherit;color:inherit}
 </style>
 <div class="app" id="app" data-z="0">
   <div class="top">
-    <div class="st" id="st" data-s="off"><span class="dot"></span><span id="stT">Не під'єднано · v4</span></div>
+    <div class="st" id="st" data-s="off"><span class="dot"></span><span id="stT">Не під'єднано · v6</span></div>
     <button class="btn pri" id="bConn">Під'єднати</button>
     <button class="btn ic" id="bProg" aria-label="Програми тренувань">⏱</button>
     <button class="btn ic" id="bSet" aria-label="Налаштування">⚙</button>
@@ -436,7 +436,7 @@ async function connect(all){
   if(!navigator.bluetooth){note(NO_BT);return}
   stopDemo();
   try{dev=await navigator.bluetooth.requestDevice(all?{acceptAllDevices:true,optionalServices:['heart_rate']}:{filters:[{services:['heart_rate']}]})}
-  catch(e){dev=null;if(e.name==='SecurityError'||e.name==='NotAllowedError')note(NO_BT);else if(e.name!=='NotFoundError')note('Помилка: '+e.message);btn();return}
+  catch(e){dev=null;if(e.name==='NotAllowedError')note('Chrome не дозволили шукати Bluetooth ('+e.message+'). Перевір: геолокація ввімкнена; Android → Застосунки → Chrome → Дозволи → «Пристрої поблизу» і «Місцезнаходження» дозволені; Chrome → Налаштування сайтів → Bluetooth не заблоковано для цього сайту.');else if(e.name==='SecurityError')note(NO_BT+' ['+e.message+']');else if(e.name!=='NotFoundError')note('Помилка: '+e.name+' — '+e.message);btn();return}
   dev.addEventListener('gattserverdisconnected',onDisc);
   userStop=false;tries=0;resetSess();btn();gatt();
 }
@@ -449,10 +449,10 @@ async function gatt(){
     const srv=await withTO(dev.gatt.connect(),15000,'з’єднання');
     step='2/3 сервіс пульсу';note('Крок '+step+'…');
     const sv=await withTO(srv.getPrimaryService('heart_rate'),10000,'сервіс пульсу');
-    step='3/3 підписка на пульс';note('Крок '+step+'…');
+    step='3/3 підписка на пульс';note('Крок '+step+'… Якщо годинник пише «Сопряжение устройств», підтверди запит на з’єднання: він з’явиться на телефоні (дивись і в шторці сповіщень) та/або на годиннику. Маєш 45 секунд.');
     if(ch)ch.removeEventListener('characteristicvaluechanged',onVal);
     ch=await withTO(sv.getCharacteristic('heart_rate_measurement'),10000,'характеристика');
-    ch.addEventListener('characteristicvaluechanged',onVal);await withTO(ch.startNotifications(),10000,'підписка');
+    ch.addEventListener('characteristicvaluechanged',onVal);await withTO(ch.startNotifications(),45000,'підписка');
     tries=0;active=true;status(dev.name||'Пульсометр','ok');note('');wake();
   }catch(e){
     busy=false;try{dev&&dev.gatt.connected&&dev.gatt.disconnect()}catch(x){}
