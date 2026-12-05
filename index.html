@@ -441,14 +441,14 @@ async function connect(all){
   userStop=false;tries=0;resetSess();btn();gatt();
 }
 async function gatt(){
-  if(busy||!dev)return;busy=true;status('Під’єднання…','wait');
+  if(busy||!dev)return;busy=true;status('Під’єднання…'+(tries?' (спроба '+(tries+1)+')':''),'wait');
   try{
     const srv=await dev.gatt.connect(),sv=await srv.getPrimaryService('heart_rate');
     if(ch)ch.removeEventListener('characteristicvaluechanged',onVal);
     ch=await sv.getCharacteristic('heart_rate_measurement');
     ch.addEventListener('characteristicvaluechanged',onVal);await ch.startNotifications();
-    tries=0;active=true;status(dev.name||'Пульсометр','ok');wake();
-  }catch(e){busy=false;retry();return}
+    tries=0;active=true;status(dev.name||'Пульсометр','ok');note('');wake();
+  }catch(e){busy=false;note('Не вдалося під’єднатися (спроба '+(tries+1)+'): '+(e&&e.name||'')+' — '+(e&&e.message||e)+'. Пробую ще…');retry();return}
   busy=false;
 }
 function onDisc(){if(userStop)return;status('Зв’язок втрачено, пробую ще…','wait');retry()}
