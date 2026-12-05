@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d1014">
+<title>Мій пульс</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Пульс">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<style>
+/* VOICE: тренажерний прилад — нічого зайвого, видно з відстані руки
+   IDEA: табло пульсометра на кардіотренажері
+   PICTURE: одна гігантська цифра, фон фарбується кольором зони
+   COLOUR+TYPE: графіт / зони Polar (сірий, синій, зелений, жовтий, помаранч, червоний); Barlow Condensed для цифр
+   LAYOUT: вертикальна колонка: статус → цифра → зона → шкала → статистика → графік */
+:root{color-scheme:light dark;--bg:light-dark(#f4f5f7,#0d1014);--ink:light-dark(#101418,#eef1f4);--mut:light-dark(#5b6470,#8b95a1);--line:light-dark(#d9dde3,#262c34);--card:light-dark(#ffffff,#161b21);--acc:light-dark(#0a5cff,#5b9bff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,select,input{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.app{height:100dvh;display:flex;flex-direction:column;padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));transition:background .6s,color .6s}
+.top{display:flex;align-items:center;gap:8px}
+.st{flex:1;display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mut);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.dot{width:10px;height:10px;border-radius:50%;background:#8b95a1;flex:none}
+.st[data-s=ok] .dot{background:#22c55e}.st[data-s=wait] .dot{background:#f59e0b;animation:bl 1s infinite}.st[data-s=err] .dot{background:#ef4444}.st[data-s=demo] .dot{background:#a855f7}
+@keyframes bl{50%{opacity:.25}}
+.btn{min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--line);background:var(--card);font-weight:600;cursor:pointer}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.ic{width:44px;padding:0;font-size:20px}
+.btn:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.note{margin:8px 0 0;padding:10px 12px;border-radius:10px;background:var(--card);border:1px solid var(--line);font-size:14px}
+</style>
+<div class="app" id="app" data-z="0">
+  <div class="top">
+    <div class="st" id="st" data-s="off"><span class="dot"></span><span id="stT">Не під'єднано</span></div>
+    <button class="btn pri" id="bConn">Під'єднати</button>
+    <button class="btn ic" id="bProg" aria-label="Програми тренувань">⏱</button>
+    <button class="btn ic" id="bSet" aria-label="Налаштування">⚙</button>
+  </div>
+  <p class="note" id="note" hidden></p>
+<style>
+.run{margin-top:8px;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--line)}
+.app.cbg .run{background:rgba(0,0,0,.2);border-color:transparent}
+.rh{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.rh b{font-size:20px;text-transform:uppercase;letter-spacing:.02em}.rh span{font-size:14px;opacity:.75;white-space:nowrap}
+.rt{font:700 clamp(44px,15vw,64px)/1.05 "Barlow Condensed",system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:center}
+.rt.open{opacity:.6}
+.rp{height:6px;border-radius:3px;background:rgba(127,127,127,.3);overflow:hidden}.rp i{display:block;height:100%;width:0;background:currentColor}
+.rn{font-size:14px;opacity:.8;margin-top:6px;text-align:center}
+.rc{display:grid;grid-template-columns:1fr 56px 1fr 56px;gap:8px;margin-top:8px}.rc .btn{padding:0 8px}
+.app.running #bpm{font-size:min(calc(var(--d,70) * 1vw),26dvh)}
+.app.running .tg{font-size:20px;font-weight:700;border-style:solid;cursor:default}
+.app.running .tgb::after{content:""}
+.tg.tin{background:#16a34a;border-color:#16a34a;color:#fff!important;opacity:1!important}.tg.tlo{background:#2563eb;border-color:#2563eb;color:#fff!important;opacity:1!important}.tg.thi{background:#dc2626;border-color:#dc2626;color:#fff!important;opacity:1!important}
+</style>
+  <div class="run" id="run" hidden>
+    <div class="rh"><b id="rName"></b><span id="rPos"></span></div>
+    <div class="rt" id="rTime">0:00</div>
+    <div class="rp"><i id="rBar"></i></div>
+    <div class="rn" id="rNext"></div>
+    <div class="rc"><button class="btn" id="rPlus">+30 с</button><button class="btn" id="rPause" aria-label="Пауза">⏸</button><button class="btn" id="rSkip">Далі ⏭</button><button class="btn" id="rStop" aria-label="Зупинити програму">■</button></div>
+  </div>
+
+<style>
+.mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:0}
+#bpm{white-space:nowrap;font:700 min(calc(var(--d,70) * 1vw),42dvh)/.82 "Barlow Condensed",system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.01em;transition:color .6s,opacity .3s}
+.app.stale #bpm{opacity:.35}
+.zl{font-size:clamp(18px,5.5vw,26px);font-weight:600}
+.tg{font-size:15px;color:var(--mut)}
+.tgb{min-height:44px;padding:0 14px;border:1px dashed currentColor;border-radius:22px;background:none;cursor:pointer}
+.tgb::after{content:" ✎"}
+.app.cbg .tg,.app.cbg .st,.app.cbg .sl{color:inherit;opacity:.8}
+.gr{font-size:14px;opacity:.75}
+/* кольори зон */
+.app.cbg[data-z="0"]{background:#33415a;color:#fff}.app.cbg[data-z="1"]{background:#64748b;color:#fff}.app.cbg[data-z="2"]{background:#15803d;color:#fff}
+.app.cbg[data-z="3"]{background:#facc15;color:#111}.app.cbg[data-z="4"]{background:#f97316;color:#111}.app.cbg[data-z="5"]{background:#dc2626;color:#fff}
+.app.cbg .btn{background:rgba(255,255,255,.18);border-color:rgba(0,0,0,.15)}
+.app.cdg[data-z="1"] #bpm{color:light-dark(#475569,#94a3b8)}.app.cdg[data-z="2"] #bpm{color:light-dark(#15803d,#4ade80)}.app.cdg[data-z="3"] #bpm{color:light-dark(#a16207,#facc15)}
+.app.cdg[data-z="4"] #bpm{color:light-dark(#c2410c,#fb923c)}.app.cdg[data-z="5"] #bpm{color:light-dark(#b91c1c,#f87171)}
+.app.flash{animation:fl .5s 3}@keyframes fl{50%{filter:brightness(1.6)}}
+</style>
+  <div class="mid">
+    <div id="bpm">--</div>
+    <div class="zl" id="zl">&nbsp;</div>
+    <button class="tg tgb" id="tg" aria-label="Змінити ціль пульсу"></button>
+    <div class="gr" id="gr" hidden></div>
+  </div>
+
+<style>
+.zb{position:relative;display:grid;grid-template-columns:repeat(5,1fr);gap:3px;height:14px;margin:6px 0 14px}
+.zb i{border-radius:3px;opacity:.55}.zb i.t{opacity:1;outline:2px solid currentColor;outline-offset:1px}
+.zb i:nth-child(1){background:#94a3b8}.zb i:nth-child(2){background:#22c55e}.zb i:nth-child(3){background:#facc15}.zb i:nth-child(4){background:#f97316}.zb i:nth-child(5){background:#ef4444}
+.mk{position:absolute;top:-6px;width:4px;height:26px;margin-left:-2px;border-radius:2px;background:currentColor;transition:left .5s}
+.sts{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center}
+.sts b{display:block;font:700 clamp(22px,7vw,30px)/1.1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.sl{font-size:13px;color:var(--mut)}
+.fig{position:relative;height:22dvh;margin-top:10px}.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+</style>
+  <div class="zb" id="zb"><i></i><i></i><i></i><i></i><i></i><span class="mk" id="mk" hidden></span></div>
+  <div class="sts" id="sts">
+    <div><b id="sMin">–</b><span class="sl">мін</span></div>
+    <div><b id="sAvg">–</b><span class="sl">серед</span></div>
+    <div><b id="sMax">–</b><span class="sl">макс</span></div>
+    <div><b id="sTime">0:00</b><span class="sl">час</span></div>
+  </div>
+  <div class="sl" id="sIn" style="text-align:center;margin-top:4px"></div>
+  <div class="fig" id="fig" hidden><canvas id="cv"></canvas></div>
+</div>
+
+<style>
+.sh{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;z-index:5}
+.pn{width:100%;max-height:88dvh;overflow:auto;background:var(--bg);color:var(--ink);border-radius:18px 18px 0 0;padding:14px max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+.ph{display:flex;align-items:center;justify-content:space-between;position:sticky;top:-14px;background:var(--bg);padding:4px 0 8px;z-index:1}
+.ph h2{margin:0;font-size:22px}
+.pn h3{margin:18px 0 4px;font-size:13px;color:var(--mut);font-weight:600}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;border-bottom:1px solid var(--line)}
+.row label{flex:1}
+.row select,.row input[type=number]{min-height:40px;font-size:16px;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:0 10px;max-width:58%}
+.row input[type=number]{width:90px}
+.row input[type=range]{width:50%}
+.row input[type=checkbox]{width:24px;height:24px;accent-color:var(--acc)}
+.bts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.hint{font-size:13px;color:var(--mut);margin:6px 0 0}
+</style>
+<div class="sh" id="sh" hidden>
+  <div class="pn" role="dialog" aria-label="Налаштування">
+    <div class="ph"><h2>Налаштування</h2><button class="btn" id="bClose">Готово</button></div>
+
+    <h3>Зони</h3>
+    <div class="row"><label for="max">Максимальний пульс</label><input type="number" id="max" data-k="max" min="120" max="230" inputmode="numeric"></div>
+    <div class="row"><label for="target">Ціль</label><select id="target" data-k="target"></select></div>
+    <div id="cust" hidden>
+      <div class="row"><label for="lo">Від</label><input type="number" id="lo" data-k="lo" inputmode="numeric"></div>
+      <div class="row"><label for="hi">До</label><input type="number" id="hi" data-k="hi" inputmode="numeric"></div>
+    </div>
+    <p class="hint">Зони рахуються як у Polar: 50–60–70–80–90 % від максимуму. Швидко змінити ціль можна й на головному екрані: торкнися рядка «Ціль …».</p>
+
+    <h3>Вигляд</h3>
+    <div class="row"><label for="d">Розмір цифр</label><input type="range" id="d" data-k="d" min="30" max="95" step="1"></div>
+    <div class="row"><label for="color">Колір зони</label><select id="color" data-k="color"><option value="bg">Увесь фон</option><option value="dg">Тільки цифри</option><option value="off">Вимкнено</option></select></div>
+    <div class="row"><label for="theme">Тема</label><select id="theme" data-k="theme"><option value="dark">Темна</option><option value="light">Світла</option><option value="auto">Як у телефоні</option></select></div>
+    <div class="row"><label for="zbar">Шкала зон</label><input type="checkbox" id="zbar" data-k="zbar"></div>
+    <div class="row"><label for="stats">Мін / серед / макс / час</label><input type="checkbox" id="stats" data-k="stats"></div>
+    <div class="row"><label for="graph">Графік</label><input type="checkbox" id="graph" data-k="graph"></div>
+    <div class="row"><label for="gmin">Графік за останні</label><select id="gmin" data-k="gmin"><option value="2">2 хв</option><option value="5">5 хв</option><option value="10">10 хв</option><option value="20">20 хв</option><option value="60">60 хв</option></select></div>
+
+    <h3>Голос</h3>
+    <div class="row"><label for="vEvery">Називати пульс</label><select id="vEvery" data-k="vEvery"><option value="0">Ніколи</option><option value="30">Кожні 30 с</option><option value="60">Щохвилини</option><option value="120">Кожні 2 хв</option><option value="300">Кожні 5 хв</option></select></div>
+    <div class="row"><label for="vZone">Додавати номер зони</label><input type="checkbox" id="vZone" data-k="vZone"></div>
+    <div class="bts"><button class="btn" id="bVoice">Перевірити голос</button></div>
+
+    <h3>Попередження про вихід із цілі</h3>
+    <div class="row"><label for="alert">Увімкнені</label><input type="checkbox" id="alert" data-k="alert"></div>
+    <div class="row"><label for="aSound">Звуковий сигнал</label><input type="checkbox" id="aSound" data-k="aSound"></div>
+    <div class="row"><label for="aVoice">Голосом</label><input type="checkbox" id="aVoice" data-k="aVoice"></div>
+    <div class="row"><label for="aVib">Вібрація</label><input type="checkbox" id="aVib" data-k="aVib"></div>
+    <div class="row"><label for="aDelay">Через скільки поза ціллю</label><select id="aDelay" data-k="aDelay"><option value="0">Одразу</option><option value="5">5 с</option><option value="10">10 с</option><option value="20">20 с</option><option value="30">30 с</option></select></div>
+    <div class="row"><label for="grace">Розминка без попереджень</label><select id="grace" data-k="grace"><option value="0">Немає</option><option value="5">5 хв</option><option value="10">10 хв</option><option value="15">15 хв</option></select></div>
+
+    <h3>Інше</h3>
+    <div class="row"><label for="wake">Не гасити екран</label><input type="checkbox" id="wake" data-k="wake"></div>
+    <div class="bts">
+      <button class="btn" id="bReset">Скинути статистику</button>
+      <button class="btn" id="bDemo">Демо-режим</button>
+      <button class="btn" id="bAll">Шукати всі пристрої</button>
+      <button class="btn" id="bDef">Налаштування за замовчуванням</button>
+    </div>
+    <p class="hint">«Шукати всі пристрої» — якщо годинника немає у звичайному списку.</p>
+  </div>
+</div>
+
+<style>
+.rr{display:grid;grid-template-columns:2.6em 56px 1fr 56px;align-items:center;gap:10px;min-height:80px;border-bottom:1px solid var(--line)}
+.rr span{font-weight:600}
+.rr b{text-align:center;font:700 52px/1 "Barlow Condensed",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.rr .btn{width:56px;height:56px;padding:0;font-size:28px;touch-action:manipulation;user-select:none}
+#rZ .btn{flex:1 1 45%}
+#rZ .btn.on{background:var(--acc);border-color:var(--acc);color:#fff}
+</style>
+<div class="sh" id="rs" hidden>
+  <div class="pn" role="dialog" aria-label="Ціль пульсу">
+    <div class="ph"><h2>Ціль пульсу</h2><button class="btn" id="rClose">Готово</button></div>
+    <div class="rr"><span>Від</span><button class="btn" data-r="lo" data-s="-1" aria-label="Нижню межу менше">−</button><b id="rLo"></b><button class="btn" data-r="lo" data-s="1" aria-label="Нижню межу більше">+</button></div>
+    <div class="rr"><span>До</span><button class="btn" data-r="hi" data-s="-1" aria-label="Верхню межу менше">−</button><b id="rHi"></b><button class="btn" data-r="hi" data-s="1" aria-label="Верхню межу більше">+</button></div>
+    <p class="hint">Утримуй + чи −, щоб цифри бігли швидше. Зміни діють одразу, навіть посеред тренування.</p>
+    <h3>Або візьми готову зону</h3>
+    <div class="bts" id="rZ"></div>
+  </div>
+</div>
+
+<style>
+.pl{display:flex;flex-direction:column;gap:10px;margin-top:8px}
+.pc{padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.pc h4{margin:0 0 2px;font-size:18px}.pc p{margin:0 0 8px;font-size:14px;color:var(--mut)}.pc .bts{margin-top:0}
+.pnm{width:100%;font-size:18px;min-height:48px;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:0 12px;margin-top:4px}
+.stp,.blk{border:1px solid var(--line);border-radius:12px;padding:6px 10px;margin-top:10px;background:var(--card)}
+.blk{background:transparent;border:2px dashed var(--line)}
+.sr{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:46px}
+.sr .lb{width:2.6em;color:var(--mut);font-size:14px}
+.sr input,.sr select{min-height:40px;font-size:16px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 8px}
+.sr input[type=number]{width:64px}.sr .nm{flex:1;min-width:110px;font-weight:600}
+.sr small{width:100%;color:var(--mut);font-size:13px;margin-bottom:4px}
+.mini{min-height:40px;width:40px;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:16px}
+</style>
+<div class="sh" id="ps" hidden>
+  <div class="pn" role="dialog" aria-label="Програми тренувань">
+    <div class="ph"><h2>Програми</h2><button class="btn" id="psClose">Закрити</button></div>
+    <p class="hint">Програму можна запустити будь-коли: з першої хвилини або вже після розминки. Коли вона закінчиться, сторінка повернеться до звичайної цілі. Перші 30 с кожного етапу попереджень немає: пульс не встигає змінитися миттєво.</p>
+    <div class="pl" id="pl"></div>
+    <div class="bts"><button class="btn pri" id="pNew">+ Нова програма</button><button class="btn" id="pDict">🎙 Надиктувати</button><button class="btn" id="pWiz">🗣 Покроково з підказками</button></div>
+  </div>
+</div>
+<div class="sh" id="pe" hidden>
+  <div class="pn" role="dialog" aria-label="Редагування програми">
+    <div class="ph"><h2>Програма</h2><button class="btn pri" id="peSave">Зберегти</button></div>
+    <input class="pnm" id="peName" placeholder="Назва, напр. «Доріжка 45 хв»" aria-label="Назва програми">
+    <p class="note" id="peHint" hidden>Ось як я зрозумів диктовку. Перевір етапи, за потреби виправ і натисни «Зберегти».</p>
+    <p class="hint" id="peSum"></p>
+    <div id="peList"></div>
+    <div class="bts"><button class="btn" id="peAddS">+ Етап</button><button class="btn" id="peAddB">+ Блок повторів</button></div>
+    <div class="bts"><button class="btn" id="peCancel">Скасувати</button><button class="btn" id="peDel">Видалити програму</button></div>
+    <datalist id="names"><option value="Розминка"><option value="Рівний"><option value="Інтервал"><option value="Відпочинок"><option value="Заминка"></datalist>
+  </div>
+</div>
+
+<style>
+#dcText{width:100%;min-height:150px;font:16px/1.5 Barlow,system-ui,sans-serif;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:10px 12px;resize:vertical}
+.ex{font-style:italic}
+</style>
+<div class="sh" id="dc" hidden>
+  <div class="pn" role="dialog" aria-label="Надиктувати програму">
+    <div class="ph"><h2>Диктовка</h2><button class="btn" id="dcClose">Закрити</button></div>
+    <p class="hint">Натисни «🎙 Говорити» або торкнися поля й натисни мікрофон на клавіатурі. Говори етапи по черзі: назву, час і пульс. Між етапами кажи «потім».</p>
+    <textarea id="dcText" aria-label="Текст програми" placeholder="Розминка 10 хвилин, потім…"></textarea>
+    <div class="bts"><button class="btn" id="dcMic">🎙 Говорити</button><button class="btn pri" id="dcGo">Створити програму</button></div>
+    <p class="hint" id="dcMsg" aria-live="polite"></p>
+    <h3>Приклад</h3>
+    <p class="hint ex" id="dcExT">Розминка 10 хвилин, потім 10 хвилин друга зона, потім 6 разів: інтервал 1 хвилина 155–170, відпочинок 2 хвилини до 130, потім заминка 5 хвилин.</p>
+    <div class="bts"><button class="btn" id="dcEx">Вставити приклад</button></div>
+    <h3>Що я розумію</h3>
+    <p class="hint">Етапи: розминка, рівний (біг, ходьба), інтервал (робота, прискорення), відпочинок (відновлення, легкий), заминка.<br>Час: «10 хвилин», «30 секунд», «півтори хвилини», «до готовності» — етап без часу.<br>Пульс: «150–160», «від 150 до 160», «друга зона», «до 130», «вище 160».<br>Повтори: «6 разів», «6 повторів», «двічі» — перед інтервалом або після пари «інтервал, відпочинок».<br>Якщо пульс не назвеш, візьму звичайну зону для етапу: розминка й заминка — 1, рівний — 2, інтервал — 4, відпочинок — до 130.</p>
+  </div>
+</div>
+
+<style>
+.wl{display:flex;flex-direction:column;gap:4px;font-size:14px;margin-top:6px}
+.wl div{display:flex;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:8px;background:var(--card);border:1px solid var(--line);border-left-width:5px}
+.wl .bw,.wl .bc{border-left-color:#94a3b8}.wl .be{border-left-color:#22c55e}.wl .bi{border-left-color:#f97316}.wl .br{border-left-color:#5b9bff}
+.wq{margin:12px 0 10px;padding:14px;border-radius:16px;background:var(--card);border:2px solid var(--acc);text-align:center}
+.wp{font:700 34px/1.05 "Barlow Condensed",system-ui,sans-serif;text-transform:uppercase;color:var(--acc)}
+.wqq{font-size:24px;font-weight:600}
+.wq .hint{margin-top:6px}
+#wzCur{font-size:15px;color:var(--mut)}
+.wa{display:flex;gap:8px}.wa input{flex:1;min-height:48px;font-size:18px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:0 12px}
+.big{width:100%;min-height:58px;font-size:18px;margin-top:10px}
+.big.lis{background:#dc2626;border-color:#dc2626;animation:bl 1.2s infinite}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.chips .btn{padding:0 12px}
+</style>
+<div class="sh" id="wz" hidden>
+  <div class="pn" role="dialog" aria-label="Програма покроково">
+    <div class="ph"><h2>Покроково</h2><button class="btn" id="wzClose">Закрити</button></div>
+    <div class="wq">
+      <div class="wp" id="wzPh"></div>
+      <div class="wqq" id="wzQ"></div>
+      <div id="wzCur"></div>
+      <p class="hint" id="wzH"></p>
+      <button class="btn" id="wzRep" style="min-height:36px;margin-top:4px">🔊 Повторити підказку</button>
+    </div>
+    <button class="btn pri big" id="wzMic">🎙 Відповісти голосом</button>
+    <div class="wa" style="margin-top:10px"><input id="wzIn" placeholder="або напиши / надиктуй з клавіатури" aria-label="Відповідь"><button class="btn" id="wzOk">OK</button></div>
+    <div id="wzRange" hidden>
+      <div class="rr"><span>Від</span><button class="btn" data-w="lo" data-s="-1" aria-label="Нижню межу менше">−</button><b id="wzLo"></b><button class="btn" data-w="lo" data-s="1" aria-label="Нижню межу більше">+</button></div>
+      <div class="rr"><span>До</span><button class="btn" data-w="hi" data-s="-1" aria-label="Верхню межу менше">−</button><b id="wzHi"></b><button class="btn" data-w="hi" data-s="1" aria-label="Верхню межу більше">+</button></div>
+      <button class="btn pri big" id="wzRok">✓ Мій діапазон</button>
+      <h3>Або зона</h3>
+    </div>
+    <div class="chips" id="wzChips"></div>
+    <p class="hint" id="wzMsg" aria-live="polite"></p>
+    <div class="bts" id="wzCtl"></div>
+    <h3>Уже є</h3>
+    <div class="wl" id="wzList"></div>
+    <h3>Голос</h3>
+    <div class="row"><label for="wzSay">Озвучувати підказки</label><input type="checkbox" id="wzSay" checked></div>
+    <div class="row"><label for="wzAuto">Слухати одразу після підказки</label><input type="checkbox" id="wzAuto" checked></div>
+  </div>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const app=$('app');
+const DEF={max:196,target:'z2',lo:118,hi:136,d:70,color:'bg',theme:'dark',zbar:true,stats:true,graph:false,gmin:5,vEvery:0,vZone:false,alert:true,aSound:true,aVoice:true,aVib:false,aDelay:10,grace:5,wake:true};
+let S=load();
+function load(){try{return Object.assign({},DEF,JSON.parse(localStorage.getItem('pulse.s')||'{}'))}catch(e){return Object.assign({},DEF)}}
+function save(){try{localStorage.setItem('pulse.s',JSON.stringify(S))}catch(e){}}
+
+const PCT=[.5,.6,.7,.8,.9];
+function zones(){const b=PCT.map(p=>Math.round(S.max*p));return b.map((lo,i)=>({lo,hi:i<4?b[i+1]-1:+S.max}))}
+function zoneOf(h){const z=zones();for(let i=4;i>=0;i--)if(h>=z[i].lo)return i+1;return 0}
+function target(){if(run&&run.st[run.i]){const s=run.st[run.i];return{lo:+s.lo,hi:+s.hi}}if(S.target==='custom')return{lo:+S.lo,hi:+S.hi};return zones()[+S.target.slice(1)-1]}
+
+/* ---------- стан ---------- */
+let last={b:null,t:0},sess,samples=[],active=false;
+function resetSess(){sess={start:null,n:0,sum:0,min:Infinity,max:0,inT:0,tot:0,prev:null};samples=[];outSince=null;render()}
+let outSince=null,lastAlert=0,lastSpoke=0;
+
+function onHR(b){
+  if(!b||b<25||b>250)return;
+  const now=Date.now();last={b,t:now};
+  if(sess.start===null){sess.start=now;lastSpoke=now}
+  sess.n++;sess.sum+=b;sess.min=Math.min(sess.min,b);sess.max=Math.max(sess.max,b);
+  if(sess.prev){const dt=Math.min(now-sess.prev,5000),t=target();sess.tot+=dt;if(b>=t.lo&&b<=t.hi)sess.inT+=dt}
+  sess.prev=now;
+  const s=Math.floor(now/1000);
+  if(!samples.length||samples[samples.length-1].s!==s)samples.push({s,b});
+  if(samples.length>3700)samples.shift();
+  render();checkAlert(b,now);
+}
+
+/* ---------- відображення ---------- */
+const fmt=ms=>{const s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).padStart(2,'0');return h?h+':'+String(m).padStart(2,'0')+':'+x:m+':'+x};
+function render(){
+  const b=last.b,fresh=b&&Date.now()-last.t<5000;
+  app.classList.toggle('stale',!fresh);
+  const bt=String(b||'--');if($('bpm').textContent!==bt){$('bpm').textContent=bt;fit()}
+  const z=b?zoneOf(b):0;app.dataset.z=b?z:0;
+  $('zl').textContent=b?(z?'Зона '+z:'Нижче зон')+' · '+Math.round(b/S.max*100)+' %':' ';
+  const t=target();
+  let tx='Ціль '+t.lo+'–'+t.hi;
+  if(fresh)tx=(b<t.lo?'↓ нижче цілі':b>t.hi?'↑ вище цілі':'✓ у цілі')+' · '+tx;
+  if(!fresh&&b&&active)tx='немає даних… · '+tx;
+  $('tg').textContent=tx;$('tg').className='tg tgb'+(run&&fresh?(b<t.lo?' tlo':b>t.hi?' thi':' tin'):'');
+  const g=!run&&sess.start&&S.alert&&S.grace?S.grace*60000-(Date.now()-sess.start):0;
+  $('gr').hidden=!(g>0);if(g>0)$('gr').textContent='Розминка: попередження вимкнені ще '+fmt(g);
+  // шкала
+  const zs=zones(),lo=zs[0].lo-10,hi=+S.max;
+  [...$('zb').children].forEach((el,i)=>{if(el.tagName==='I'){el.classList.toggle('t',S.target==='z'+(i+1))}});
+  $('mk').hidden=!b;if(b)$('mk').style.left=(Math.max(0,Math.min(1,(b-zs[0].lo)/(hi-zs[0].lo)))*100)+'%';
+  // статистика
+  $('sMin').textContent=sess.n?sess.min:'–';$('sMax').textContent=sess.n?sess.max:'–';
+  $('sAvg').textContent=sess.n?Math.round(sess.sum/sess.n):'–';
+  $('sTime').textContent=sess.start?fmt(Date.now()-sess.start):'0:00';
+  $('sIn').textContent=sess.tot>10000?'У цілі '+Math.round(sess.inT/sess.tot*100)+' % часу':'';
+  if(S.graph)draw();
+}
+
+function apply(){
+  document.documentElement.style.colorScheme=S.theme==='auto'?'':S.theme;
+  app.style.setProperty('--d',S.d);fit();
+  app.classList.toggle('cbg',S.color==='bg');app.classList.toggle('cdg',S.color==='dg');
+  $('zb').hidden=!S.zbar;$('sts').hidden=!S.stats;$('sIn').hidden=!S.stats;$('fig').hidden=!S.graph;
+  $('cust').hidden=S.target!=='custom';
+  const zs=zones();
+  $('target').innerHTML=zs.map((z,i)=>'<option value="z'+(i+1)+'">Зона '+(i+1)+' ('+z.lo+'–'+z.hi+')</option>').join('')+'<option value="custom">Свій діапазон</option>';
+  document.querySelectorAll('[data-k]').forEach(el=>{const v=S[el.dataset.k];if(el.type==='checkbox')el.checked=!!v;else el.value=v});
+  render();
+}
+document.querySelectorAll('[data-k]').forEach(el=>el.addEventListener('change',()=>{
+  const k=el.dataset.k;let v=el.type==='checkbox'?el.checked:el.value;
+  if(el.type==='number'||el.type==='range'||/^(gmin|vEvery|aDelay|grace)$/.test(k))v=+v;
+  if(k==='max'&&!(v>=120&&v<=230)){el.value=S.max;return}
+  if(k==='target'&&v==='custom'&&S.target!=='custom'){const t=target();S.lo=t.lo;S.hi=t.hi}
+  S[k]=v;save();apply();if(k==='wake')S.wake?wake():unwake();
+}));
+$('d').addEventListener('input',e=>{app.style.setProperty('--d',e.target.value);fit()});
+/* цифра ніколи не ширша за екран */
+function fit(){const el=$('bpm'),w=el.parentElement.clientWidth;el.style.fontSize='';if(el.scrollWidth>w)el.style.fontSize=(parseFloat(getComputedStyle(el).fontSize)*w/el.scrollWidth*.97)+'px'}
+addEventListener('resize',fit);document.fonts&&document.fonts.ready.then(fit);
+
+/* ---------- графік ---------- */
+const cv=$('cv');let ro;
+function draw(){
+  const W=cv.clientWidth,H=cv.clientHeight;if(!W||!H)return;
+  const r=devicePixelRatio||1;if(cv.width!==W*r){cv.width=W*r;cv.height=H*r}
+  const c=cv.getContext('2d');c.setTransform(r,0,0,r,0,0);c.clearRect(0,0,W,H);
+  const now=Math.floor(Date.now()/1000),span=S.gmin*60,pts=samples.filter(p=>p.s>now-span);
+  const t=target();let mn=t.lo-15,mx=t.hi+15;pts.forEach(p=>{mn=Math.min(mn,p.b-5);mx=Math.max(mx,p.b+5)});
+  const y=v=>H-6-(v-mn)/(mx-mn)*(H-12),x=s=>(s-(now-span))/span*W;
+  const ink=getComputedStyle(app).color;
+  c.globalAlpha=.18;c.fillStyle=ink;c.fillRect(0,y(t.hi),W,y(t.lo)-y(t.hi));c.globalAlpha=1;
+  c.font='12px Barlow,sans-serif';c.fillStyle=ink;c.globalAlpha=.6;c.fillText(t.hi,4,y(t.hi)-3);c.fillText(t.lo,4,y(t.lo)+13);c.globalAlpha=1;
+  if(pts.length<2)return;
+  c.strokeStyle=ink;c.lineWidth=2.5;c.lineJoin='round';c.beginPath();
+  pts.forEach((p,i)=>{const X=x(p.s),Y=y(p.b);i?c.lineTo(X,Y):c.moveTo(X,Y)});c.stroke();
+}
+ro=new ResizeObserver(()=>S.graph&&draw());ro.observe(cv);
+
+/* ---------- голос, звук, вібрація ---------- */
+let ac=null;
+function audio(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume()}catch(e){}}
+function beep(dir){if(!ac)return;const f=dir>0?[880,1175]:[523,392];f.forEach((fr,i)=>{const o=ac.createOscillator(),g=ac.createGain(),t0=ac.currentTime+i*.2;o.frequency.value=fr;o.connect(g);g.connect(ac.destination);g.gain.setValueAtTime(.0001,t0);g.gain.exponentialRampToValueAtTime(.5,t0+.02);g.gain.exponentialRampToValueAtTime(.0001,t0+.18);o.start(t0);o.stop(t0+.2)})}
+function say(txt){try{if(!('speechSynthesis' in window))return;const u=new SpeechSynthesisUtterance(txt);u.lang='uk-UA';const v=speechSynthesis.getVoices().find(v=>/^uk/i.test(v.lang));if(v)u.voice=v;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
+function checkAlert(b,now){
+  if(!S.alert||!sess.start)return;
+  if(run?elapsed()<30000:now-sess.start<S.grace*60000){outSince=null;return}
+  const t=target(),dir=b>t.hi?1:b<t.lo?-1:0;
+  if(!dir){outSince=null;return}
+  if(!outSince||outSince.dir!==dir)outSince={t:now,dir};
+  if(now-outSince.t>=S.aDelay*1000&&now-lastAlert>=30000){
+    lastAlert=now;
+    if(S.aSound)beep(dir);
+    if(S.aVoice)setTimeout(()=>say((dir>0?'Вище цілі, ':'Нижче цілі, ')+b),S.aSound?500:0);
+    if(S.aVib&&navigator.vibrate)navigator.vibrate(dir>0?[200,100,200]:[500]);
+    app.classList.remove('flash');void app.offsetWidth;app.classList.add('flash');
+  }
+}
+$('bVoice').onclick=()=>{audio();beep(1);setTimeout(()=>say('Пульс 128, зона 2'),500)};
+
+/* ---------- не гасити екран ---------- */
+let wl=null;
+async function wake(){if(!S.wake||!(active||run)||document.hidden||wl||!('wakeLock' in navigator))return;try{wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null})}catch(e){}}
+function unwake(){try{wl&&wl.release()}catch(e){}wl=null}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake()});
+
+/* ---------- Bluetooth ---------- */
+let dev=null,ch=null,userStop=false,tries=0,busy=false;
+function status(t,s){$('stT').textContent=t;$('st').dataset.s=s}
+function note(t){$('note').textContent=t;$('note').hidden=!t}
+function btn(){$('bConn').textContent=demoT?'Стоп демо':(dev?'Відключити':'Під’єднати');$('bConn').classList.toggle('pri',!dev&&!demoT)}
+const NO_BT='Bluetooth тут недоступний. Він працює в Chrome на Android, коли сторінка відкрита з власного сайту (https). Поки що можна погратися в демо-режимі: ⚙ → «Демо-режим».';
+function onVal(e){const v=e.target.value,f=v.getUint8(0);onHR(f&1?v.getUint16(1,true):v.getUint8(1))}
+async function connect(all){
+  audio();note('');
+  if(!navigator.bluetooth){note(NO_BT);return}
+  stopDemo();
+  try{dev=await navigator.bluetooth.requestDevice(all?{acceptAllDevices:true,optionalServices:['heart_rate']}:{filters:[{services:['heart_rate']}]})}
+  catch(e){dev=null;if(e.name==='SecurityError'||e.name==='NotAllowedError')note(NO_BT);else if(e.name!=='NotFoundError')note('Помилка: '+e.message);btn();return}
+  dev.addEventListener('gattserverdisconnected',onDisc);
+  userStop=false;tries=0;resetSess();btn();gatt();
+}
+async function gatt(){
+  if(busy||!dev)return;busy=true;status('Під’єднання…','wait');
+  try{
+    const srv=await dev.gatt.connect(),sv=await srv.getPrimaryService('heart_rate');
+    if(ch)ch.removeEventListener('characteristicvaluechanged',onVal);
+    ch=await sv.getCharacteristic('heart_rate_measurement');
+    ch.addEventListener('characteristicvaluechanged',onVal);await ch.startNotifications();
+    tries=0;active=true;status(dev.name||'Пульсометр','ok');wake();
+  }catch(e){busy=false;retry();return}
+  busy=false;
+}
+function onDisc(){if(userStop)return;status('Зв’язок втрачено, пробую ще…','wait');retry()}
+function retry(){
+  if(userStop||!dev)return;
+  if(++tries>15){status('Немає зв’язку — натисни «Під’єднати»','err');active=false;dev=null;unwake();btn();return}
+  setTimeout(gatt,Math.min(1000*tries,5000));
+}
+function disconnect(){userStop=true;try{dev&&dev.gatt.connected&&dev.gatt.disconnect()}catch(e){}dev=null;ch=null;active=false;unwake();status('Не під’єднано','off');btn();render()}
+
+/* ---------- демо ---------- */
+let demoT=null,demoB=72;
+function startDemo(){
+  if(dev)disconnect();audio();note('');resetSess();active=true;demoB=72;status('Демо (вигадані дані)','demo');
+  const t0=Date.now();
+  demoT=setInterval(()=>{const e=((Date.now()-t0)/1000)%240,goal=e<40?108:e<120?128:e<170?146:e<200?122:100;demoB+=(goal-demoB)*.07+(Math.random()-.5)*2.4;onHR(Math.round(demoB))},1000);
+  btn();wake();
+}
+function stopDemo(){if(!demoT)return;clearInterval(demoT);demoT=null;active=false;unwake();status('Не під’єднано','off');btn()}
+
+/* ---------- кнопки ---------- */
+$('bConn').onclick=()=>demoT?stopDemo():dev?disconnect():connect(false);
+$('bSet').onclick=()=>{$('sh').hidden=false;document.querySelector('.pn').scrollTop=0};
+$('bClose').onclick=()=>{$('sh').hidden=true};
+$('sh').onclick=e=>{if(e.target.id==='sh')$('sh').hidden=true};
+$('bReset').onclick=()=>{resetSess();$('sh').hidden=true};
+$('bDemo').onclick=()=>{$('sh').hidden=true;startDemo()};
+$('bAll').onclick=()=>{$('sh').hidden=true;connect(true)};
+$('bDef').onclick=()=>{S=Object.assign({},DEF);save();apply()};
+
+/* ---------- свій діапазон ---------- */
+let rv={lo:0,hi:0};
+function rShow(){$('rLo').textContent=rv.lo;$('rHi').textContent=rv.hi;
+  $('rZ').innerHTML=zones().map((z,i)=>'<button class="btn'+(S.target==='z'+(i+1)?' on':'')+'" data-zn="z'+(i+1)+'">Зона '+(i+1)+' · '+z.lo+'–'+z.hi+'</button>').join('')}
+function openR(){const t=target();rv={lo:t.lo,hi:t.hi};rShow();$('rs').hidden=false;document.querySelector('#rs .pn').scrollTop=0}
+function rStep(k,d){
+  let v=rv[k]+d;
+  v=k==='lo'?Math.max(40,Math.min(v,rv.hi-2)):Math.min(230,Math.max(v,rv.lo+2));
+  if(v===rv[k])return;rv[k]=v;S.target='custom';S.lo=rv.lo;S.hi=rv.hi;save();apply();rShow();
+}
+document.querySelectorAll('[data-r]').forEach(b=>{
+  let t1=null,t2=null;const go=()=>rStep(b.dataset.r,+b.dataset.s);
+  const stop=()=>{clearTimeout(t1);clearInterval(t2);t1=t2=null};
+  b.addEventListener('pointerdown',e=>{e.preventDefault();go();t1=setTimeout(()=>{t2=setInterval(go,90)},450)});
+  ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,stop));
+  b.addEventListener('click',e=>{if(e.detail===0)go()});
+});
+$('rZ').onclick=e=>{const b=e.target.closest('[data-zn]');if(!b)return;S.target=b.dataset.zn;save();apply();const t=target();rv={lo:t.lo,hi:t.hi};rShow()};
+$('tg').onclick=()=>{if(!run)openR()};
+$('rClose').onclick=()=>{$('rs').hidden=true};
+$('rs').onclick=e=>{if(e.target.id==='rs')$('rs').hidden=true};
+
+/* ---------- програми тренувань ---------- */
+const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mmss=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+function pl(n,a,b,c){const d=n%10,h=n%100;return d===1&&h!==11?a:d>=2&&d<=4&&(h<12||h>14)?b:c}
+function durW(sec){const m=Math.floor(sec/60),s=sec%60,o=[];if(m)o.push(m+' '+pl(m,'хвилина','хвилини','хвилин'));if(s)o.push(s+' '+pl(s,'секунда','секунди','секунд'));return o.join(' ')}
+const st=(name,dur,zn,lo,hi)=>{if(zn){const z=zones()[zn-1];lo=z.lo;hi=z.hi}return{type:'step',name,dur,lo,hi}};
+function examples(){return[
+  {id:'p1',name:'Приклад: доріжка з інтервалами',items:[st('Розминка',600,1),st('Рівний',600,2),{type:'rep',n:6,steps:[st('Інтервал',60,4),st('Відпочинок',120,0,100,130)]},st('Рівний',300,2),st('Заминка',300,1)]},
+  {id:'p2',name:'Приклад: блок 5 × 2 хв',items:[{type:'rep',n:5,steps:[st('Інтервал',120,0,150,165),st('Відпочинок',120,0,100,130)]}]},
+  {id:'p3',name:'Приклад: рівна зона 2',items:[st('Розминка',0,1),st('Рівний',1800,2),st('Заминка',300,1)]}]}
+let P=loadP();
+function loadP(){try{const v=JSON.parse(localStorage.getItem('pulse.p')||'null');if(Array.isArray(v))return v}catch(e){}return examples()}
+function saveP(){try{localStorage.setItem('pulse.p',JSON.stringify(P))}catch(e){}}
+function flat(p){const o=[];p.items.forEach(it=>{if(it.type==='rep'){for(let r=1;r<=it.n;r++)it.steps.forEach(s=>o.push(Object.assign({},s,{rep:r+'/'+it.n})))}else o.push(Object.assign({},it))});return o}
+function sumTxt(p){const f=flat(p),t=f.reduce((a,s)=>a+(+s.dur||0),0),open=f.some(s=>!+s.dur);return Math.round(t/60)+' хв'+(open?' + етап без часу':'')+' · етапів: '+f.length}
+
+/* ---------- розбір надиктованої програми ---------- */
+const L='а-яіїєґ\'';
+const NW={'нуль':0,'один':1,'одна':1,'одну':1,'одне':1,'два':2,'дві':2,'три':3,'чотири':4,'пять':5,'шість':6,'сім':7,'вісім':8,'девять':9,'десять':10,'одинадцять':11,'дванадцять':12,'тринадцять':13,'чотирнадцять':14,'пятнадцять':15,'шістнадцять':16,'сімнадцять':17,'вісімнадцять':18,'девятнадцять':19,'двадцять':20,'тридцять':30,'сорок':40,'пятдесят':50,'шістдесят':60,'сімдесят':70,'вісімдесят':80,'девяносто':90,'сто':100,'двісті':200,'ста':100,'двох':2,'трьох':3,'чотирьох':4,'пяти':5,'шести':6,'семи':7,'восьми':8,'девяти':9,'десяти':10,'двадцяти':20,'тридцяти':30,'сорока':40,'пятдесяти':50,'шістдесяти':60,'сімдесяти':70,'вісімдесяти':80,'одного':1,'одній':1,'одним':1,'однієї':1};
+function normTxt(t){
+  t=' '+t.toLowerCase().replace(/[’ʼ`´]/g,"'").replace(/\s+/g,' ')+' ';
+  t=t.replace(/півтори\s+хвилин[а-яіїєґ]*/g,'90 с').replace(/пів\s*хвилин[а-яіїєґ]*/g,'30 с').replace(/двічі/g,'2 рази').replace(/тричі/g,'3 рази');
+  const ORD={'перш':1,'друг':2,'трет':3,'четверт':4,"п'ят":5,'пят':5};
+  t=t.replace(/(перш|друг|трет|четверт|п'?ят)[а-яіїєґ]*\s+зон/g,(m,a)=>ORD[a]+' зон').replace(/(зон[а-яіїєґ]*)\s+(перш|друг|трет|четверт|п'?ят)[а-яіїєґ]*/g,(m,z,a)=>z+' '+ORD[a]);
+  const parts=t.split(/(\s+)/),out=[];let acc=null,last=Infinity,sp=' ';
+  const flush=()=>{if(acc!==null){out.push(String(acc),sp);acc=null;last=Infinity}};
+  for(const p of parts){
+    if(/^\s*$/.test(p)){if(acc===null)out.push(p);else sp=p;continue}
+    const m=p.match(/^([а-яіїєґ']+)(.*)$/),w=m&&m[1].replace(/'/g,''),v=w&&Object.prototype.hasOwnProperty.call(NW,w)?NW[w]:null;
+    if(v!==null&&(acc===null||v<last)){acc=(acc||0)+v;last=v;if(m[2]){out.push(acc+m[2]);acc=null;last=Infinity}continue}
+    flush();out.push(p);
+  }
+  flush();
+  return out.join('').replace(/(\d+)\s*(?:-|–|—|до)\s*(\d+)/g,'$1-$2');
+}
+const KINDS=[[/розмин/,'Розминка','w'],[/замин|охолод/,'Заминка','c'],[/інтервал|робот|прискор|спринт|швидк|ривк|ривок|напруж/,'Інтервал','i'],[/відпоч|відновл|пауз|легк|повільн/,'Відпочинок','r'],[/рівн|спокійн|аеробн|темп|біг|ходьб|крок|педал/,'Рівний','e']];
+function parseSeg(s){
+  s=' '+s+' ';let rep=null,dur=null,lo=null,hi=null,name=null,kind=null,hit=false;
+  let m=s.match(/(\d+)\s*(?:рази|разів|раз|повтор[а-яіїєґ]*|×|x|х)(?![а-яіїєґ])/)||s.match(/повтор[а-яіїєґ]*\s+(\d+)/);
+  if(m){rep=+m[1];s=s.replace(m[0],' ')}
+  if(/без час|до готов|скільки треба|поки не/.test(s)){dur=0;hit=true}
+  if((m=s.match(/(\d+)\s*(?:год|годин[а-яіїєґ]*)(?![а-яіїєґ])/))){dur=(dur||0)+m[1]*3600;s=s.replace(m[0],' ');hit=true}
+  if((m=s.match(/(\d+)\s*(?:хв|хвилин[а-яіїєґ]*)(?![а-яіїєґ])/))){dur=(dur||0)+m[1]*60;s=s.replace(m[0],' ');hit=true}
+  if((m=s.match(/(\d+)\s*(?:с|сек[а-яіїєґ]*)(?![а-яіїєґ])/))){dur=(dur||0)+(+m[1]);s=s.replace(m[0],' ');hit=true}
+  if((m=s.match(/(\d{2,3})-(\d{2,3})/))){lo=+m[1];hi=+m[2];if(lo>hi)[lo,hi]=[hi,lo]}
+  else if((m=s.match(/зон[а-яіїєґ]*\s*(\d)(?!\d)/)||s.match(/(?<!\d)(\d)\s*зон/))&&+m[1]>=1&&+m[1]<=5){const z=zones()[+m[1]-1];lo=z.lo;hi=z.hi}
+  else{
+    const up=s.match(/(?:до|нижче|не більше|менше|максимум)\s*(\d{2,3})/),dn=s.match(/(?:від|вище|не менше|більше|мінімум)\s*(\d{2,3})/);
+    if(up&&dn){lo=+dn[1];hi=+up[1]}else if(up){hi=+up[1];lo=Math.max(80,hi-25)}else if(dn){lo=+dn[1];hi=Math.min(+S.max,lo+10)}
+    else if((m=s.match(/(?<!\d)(\d{3})(?!\d)/))){lo=+m[1]-5;hi=+m[1]+5}
+  }
+  if(lo!==null)hit=true;
+  for(const[re,n,k]of KINDS)if(re.test(s)){name=n;kind=k;hit=true;break}
+  return{rep,raw:hit?{name,kind,dur,lo,hi}:null};
+}
+function finish1(r){
+  let{name,kind,dur,lo,hi}=r;
+  if(!kind){kind=lo!==null&&lo>=zones()[3].lo?'i':'e';name=kind==='i'?'Інтервал':'Рівний'}
+  if(lo===null){const zs=zones(),d={w:zs[0],c:zs[0],i:zs[3],e:zs[1],r:{lo:zs[0].lo,hi:130}}[kind];lo=d.lo;hi=d.hi}
+  if(hi-lo<2)hi=lo+2;
+  return{type:'step',name,dur:dur||0,lo,hi,kind};
+}
+function parseProg(text){
+  const t=normTxt(text||'');
+  const segs0=t.split(/[,.;:!?\n]+|(?:^|\s)(?:а потім|і потім|потім|далі|після цього|після чого|затим|наостанок|в кінці|у кінці|наприкінці)(?=\s)/);
+  const KW=/(?:^|\s)(?:розмин|замин|інтервал|відпоч|відновл|рівн|прискор|спринт|ривок|ривк|робот)/g,segs=[];
+  segs0.forEach(g=>{if(!g)return;const ix=[...g.matchAll(KW)].map(m=>m.index);if(ix.length<2){segs.push(g);return}ix.push(g.length);let a=0;ix.slice(1).forEach(b=>{segs.push(g.slice(a,b));a=b})});
+  const items=[];let blk=null,pend=null;
+  for(const seg of segs){
+    if(!seg||!seg.trim())continue;
+    let{rep,raw}=parseSeg(seg);
+    if(rep&&raw&&!raw.kind){pend=raw;raw=null}
+    if(rep){
+      if(!raw&&!blk&&!pend){const tail=[];while(items.length&&items[items.length-1].type==='step'&&/[ir]/.test(items[items.length-1].kind))tail.unshift(items.pop());
+        if(tail.length){items.push({type:'rep',n:rep,steps:tail});continue}}
+      blk={type:'rep',n:rep,steps:[]};items.push(blk);if(raw)blk.steps.push(finish1(raw));continue}
+    if(!raw)continue;
+    if(pend&&blk){if(raw.dur===null)raw.dur=pend.dur;if(raw.lo===null&&pend.lo!==null){raw.lo=pend.lo;raw.hi=pend.hi}pend=null}
+    const step=finish1(raw);
+    if(blk&&/[ir]/.test(step.kind)){blk.steps.push(step);continue}
+    blk=null;pend=null;items.push(step);
+  }
+  const clean=items.filter(it=>it.type!=='rep'||it.steps.length);
+  clean.forEach(it=>{(it.type==='rep'?it.steps:[it]).forEach(s=>{delete s.kind})});
+  if(!clean.length)return null;
+  const d=new Date();
+  return{id:'p'+Date.now(),name:'Надиктована '+d.getDate()+'.'+String(d.getMonth()+1).padStart(2,'0'),items:clean};
+}
+
+/* надиктування */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,recOn=false;
+const dcMsg=t=>{$('dcMsg').textContent=t};
+$('pDict').onclick=()=>{$('ps').hidden=true;dcMsg('');$('dc').hidden=false;document.querySelector('#dc .pn').scrollTop=0};
+$('dcClose').onclick=()=>{if(recOn)rec.stop();$('dc').hidden=true;renderPL();$('ps').hidden=false};
+$('dcEx').onclick=()=>{$('dcText').value=$('dcExT').textContent.trim()};
+$('dcMic').onclick=()=>{
+  if(recOn){rec.stop();return}
+  if(!SR){dcMsg('Тут голосове введення сторінки недоступне. Натисни на поле й скористайся мікрофоном на клавіатурі.');return}
+  try{
+    rec=new SR();rec.lang='uk-UA';rec.continuous=true;rec.interimResults=true;
+    const base=$('dcText').value.trim();
+    rec.onresult=e=>{let f='',m='';for(let i=0;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)f+=r[0].transcript+' ';else m+=r[0].transcript}$('dcText').value=(base?base+' ':'')+f+m};
+    rec.onerror=e=>{dcMsg(e.error==='not-allowed'||e.error==='service-not-allowed'?'Мікрофон для сторінки заборонено. Скористайся мікрофоном на клавіатурі.':e.error==='no-speech'?'Нічого не почув. Спробуй ще раз.':'Помилка розпізнавання: '+e.error)};
+    rec.onend=()=>{recOn=false;$('dcMic').textContent='🎙 Говорити';$('dcMic').classList.remove('pri')};
+    rec.start();recOn=true;$('dcMic').textContent='■ Зупинити';$('dcMic').classList.add('pri');dcMsg('Слухаю… Говори етапи по черзі.');
+  }catch(e){dcMsg('Голосове введення не запустилося. Скористайся мікрофоном на клавіатурі.')}
+};
+$('dcGo').onclick=()=>{
+  if(recOn)rec.stop();
+  const p=parseProg($('dcText').value);
+  if(!p){dcMsg('Не вдалося розібрати жодного етапу. Подивись приклад нижче.');return}
+  $('dc').hidden=true;openEd(-1,p);
+};
+
+/* ---------- покроковий майстер з підказками ---------- */
+const PH={w:{name:'Розминка',k:'w'},e1:{name:'Рівний',k:'e',say:'Рівне тренування'},i:{name:'Інтервал',k:'i'},r:{name:'Відпочинок',k:'r'},e2:{name:'Рівний',k:'e',say:'Рівне тренування після інтервалів'},c:{name:'Заминка',k:'c'}};
+const NEXT={w:'e1',e1:'i',i:'r',r:'i',e2:'c',c:'done'};
+const ORDZ={'перш':1,'друг':2,'трет':3,'четверт':4,"п'ят":5,'пят':5};
+let wz=null,wrec=null,wOn=false,wNoMic=false,wFails=0;
+const wMsg=t=>{$('wzMsg').textContent=t};
+function wDef(ph){const zs=zones();return{w:zs[0],c:zs[0],e1:zs[1],e2:zs[1],i:zs[3],r:{lo:zs[0].lo,hi:130}}[ph]}
+function wDur(t){
+  if(/без час|до готов|скільки треба|поки не|не обмеж/.test(t))return 0;
+  const p=parseSeg(t);if(p.raw&&p.raw.dur!==null&&p.raw.dur!==undefined)return p.raw.dur;
+  const m=t.match(/^(\d+)$/);return m?+m[1]*60:null}
+function wPulse(t,ph){
+  t=t.replace(/(\d{2,3})\s*по\s*(\d{2,3})/,'$1-$2');
+  if(/не важлив|будь-як|без пульс|як завжди|стандарт/.test(t))return wDef(ph);
+  let m=t.match(/^(\d)$/);if(m&&+m[1]>=1&&+m[1]<=5)return zones()[+m[1]-1];
+  m=t.match(/^(перш|друг|трет|четверт|п'?ят)[а-яіїєґ]*$/);if(m)return zones()[ORDZ[m[1]]-1];
+  m=t.match(/^(\d{2,3})\s+(\d{2,3})$/);if(m){const a=+m[1],b=+m[2];return{lo:Math.min(a,b),hi:Math.max(a,b)}}
+  const p=parseSeg(t);if(p.raw&&p.raw.lo!==null)return{lo:p.raw.lo,hi:Math.max(p.raw.hi,p.raw.lo+2)};
+  return null}
+const snap=()=>wz.hist.push(JSON.stringify({list:wz.list,ph:wz.ph,f:wz.f,cur:wz.cur,n:wz.n}));
+function wStart(){wz={list:[],ph:'w',f:'dur',cur:{},n:1,hist:[]};wFails=0;wMsg('');$('ps').hidden=true;$('wz').hidden=false;document.querySelector('#wz .pn').scrollTop=0;audio();wPrompt()}
+function wSpeak(txt,cb){
+  if(!$('wzSay').checked||!('speechSynthesis' in window)){cb&&cb();return}
+  try{const u=new SpeechSynthesisUtterance(txt);u.lang='uk-UA';const v=speechSynthesis.getVoices().find(v=>/^uk/i.test(v.lang));if(v)u.voice=v;
+    let done=false;const f=()=>{if(!done){done=true;cb&&cb()}};u.onend=f;u.onerror=f;setTimeout(f,Math.max(2500,txt.length*95));
+    speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){cb&&cb()}}
+function wStopMic(){try{wOn&&wrec&&wrec.abort()}catch(e){}wOn=false;wMic()}
+function wMic(){$('wzMic').textContent=wOn?'■ Слухаю… (натисни, щоб зупинити)':'🎙 Відповісти голосом';$('wzMic').classList.toggle('lis',wOn)}
+function wListen(){
+  if(!wz)return;
+  if(!SR){wNoMic=true;wMsg('Голосове введення сторінки тут недоступне. Відповідай кнопками або мікрофоном на клавіатурі в полі вище.');return}
+  try{
+    wStopMic();wrec=new SR();wrec.lang='uk-UA';wrec.continuous=false;wrec.interimResults=true;
+    wrec.onresult=e=>{const r=e.results[e.results.length-1];$('wzIn').value=r[0].transcript;if(r.isFinal){$('wzIn').value='';wOn=false;wMic();wHandle(r[0].transcript)}};
+    wrec.onerror=e=>{wOn=false;wMic();if(e.error==='not-allowed'||e.error==='service-not-allowed'){wNoMic=true;wMsg('Мікрофон для сторінки заборонено. Відповідай кнопками або мікрофоном на клавіатурі в полі вище.')}else if(e.error==='no-speech')wMsg('Нічого не почув. Натисни «🎙 Відповісти голосом».');else if(e.error!=='aborted')wMsg('Помилка розпізнавання: '+e.error)};
+    wrec.onend=()=>{wOn=false;wMic()};
+    wrec.start();wOn=true;wMic();
+  }catch(e){wNoMic=true;wMsg('Голосове введення не запустилося. Відповідай кнопками або мікрофоном на клавіатурі.')}}
+function wLabel(ph){return ph==='i'?'Інтервал '+wz.n:ph==='r'?'Відпочинок '+wz.n:PH[ph].name+(ph==='e2'?' після інтервалів':'')}
+function wPrompt(){
+  if(!wz)return;const ph=wz.ph;if(ph==='done')return wFinish();
+  document.querySelector('#wz .pn').scrollTop=0;
+  const dur=wz.f==='dur';
+  $('wzPh').textContent=wLabel(ph);
+  $('wzQ').textContent=dur?'Скільки часу?':'Який пульс?';
+  let h=dur?'Скажи: «10 хвилин», «30 секунд», «без часу»':'Скажи свій діапазон: «від 150 до 160», «до 130», або зону: «друга зона». Чи вистав кнопками нижче';
+  if(dur&&ph==='i')h+=wz.n>1?'. Або «так само» — ще один такий самий, або «стоп» — інтервали закінчено':'. Або «стоп», якщо інтервалів не буде';
+  if(dur&&ph==='r')h+='. Або «стоп»';
+  if(dur&&/^(w|e1|e2|c)$/.test(ph))h+='. Або «пропустити»';
+  $('wzH').textContent=h+'. «Назад» — виправити попередню відповідь.';
+  $('wzCur').textContent=!dur?'Час: '+(wz.cur.dur?mmss(wz.cur.dur):'без часу'):'';
+  // підказки-кнопки
+  const T=/^(i|r)$/.test(ph)?[['30 с','30 секунд'],['45 с','45 секунд'],['1 хв','1 хвилина'],['1:30','90 секунд'],['2 хв','2 хвилини'],['3 хв','3 хвилини'],['4 хв','4 хвилини'],['5 хв','5 хвилин']]
+    :[['5 хв','5 хвилин'],['10 хв','10 хвилин'],['15 хв','15 хвилин'],['20 хв','20 хвилин'],['30 хв','30 хвилин'],['40 хв','40 хвилин'],['Без часу','без часу']];
+  const Z=zones().map((z,i)=>['Зона '+(i+1)+' · '+z.lo+'–'+z.hi,'зона '+(i+1)]);
+  if(ph==='r')Z.push(['до 130','до 130'],['до 120','до 120']);
+  $('wzRange').hidden=dur;
+  if(!dur){const prev=[...wz.list].reverse().find(x=>x.kind===PH[ph].k),d=prev||wDef(ph);wr={lo:d.lo,hi:d.hi};wrShow()}
+  $('wzChips').innerHTML=(dur?T:Z).map(c=>'<button class="btn" data-v="'+esc(c[1])+'">'+esc(c[0])+'</button>').join('');
+  const C=[];if(wz.hist.length)C.push(['back','← Назад']);
+  if(dur&&ph==='i'&&wz.n>1)C.push(['same','↻ Так само']);
+  if(/^(i|r)$/.test(ph))C.push(['stop','■ Стоп інтервалам']);
+  if(dur&&/^(w|e1|e2|c)$/.test(ph))C.push(['skip','Пропустити етап']);
+  C.push(['fin','✓ Завершити']);
+  $('wzCtl').innerHTML=C.map(c=>'<button class="btn" data-c="'+c[0]+'">'+c[1]+'</button>').join('');
+  $('wzList').innerHTML=wz.list.length?wz.list.map(s=>'<div class="b'+s.kind+'"><span>'+esc(s.name)+'</span><span>'+(s.dur?mmss(s.dur):'без часу')+' · '+s.lo+'–'+s.hi+'</span></div>').join(''):'<p class="hint">Тут з’являтимуться етапи, які ти вже надиктував.</p>';
+  const spoken=dur?(ph==='i'?'Інтервал '+wz.n:ph==='r'?'Відпочинок':(PH[ph].say||PH[ph].name))+'. Скільки часу?':'Пульс від скількох до скількох?';
+  wSpeak(spoken,()=>{if(wz&&$('wzAuto').checked&&!wNoMic)wListen()});
+}
+function wRetry(m){wMsg(m);wFails++;if(wFails>=2){wMsg(m+' Відповідай кнопкою або натисни «🎙».');return}wSpeak('Не зрозумів. Повтори.',()=>{if(wz&&$('wzAuto').checked&&!wNoMic)wListen()})}
+function wHandle(raw){
+  if(!wz)return;const t=normTxt(raw||'').trim();if(!t)return;wMsg('');
+  const ph=wz.ph;
+  if(/^(назад|скасувати|відміна|відміни)$/.test(t))return wUndo();
+  if(/^(готово|завершити|зберегти|все|кінець програми)$/.test(t))return wFinish();
+  if(/(^|\s)(стоп|досить|вистачить|достатньо)(\s|$)/.test(t)&&/^(i|r)$/.test(ph)){snap();return wStop()}
+  if(/пропуст|не треба|без розминки|без заминки|не буде/.test(t)){snap();if(/^(i|r)$/.test(ph))return wStop();wz.cur={};wz.f='dur';wz.ph=NEXT[ph];return wPrompt()}
+  if(ph==='i'&&wz.f==='dur'&&wz.n>1&&/так само|те саме|теж саме|такий самий|такий же|повтор|ще раз|ще один/.test(t)){snap();return wSame()}
+  if(wz.f==='dur'){const d=wDur(t);if(d===null)return wRetry('Не зрозумів час: «'+raw+'».');snap();wFails=0;wz.cur={dur:d};wz.f='pulse';return wPrompt()}
+  const p=wPulse(t,ph);if(!p)return wRetry('Не зрозумів пульс: «'+raw+'».');
+  snap();wFails=0;
+  wz.list.push({type:'step',name:PH[ph].name,kind:PH[ph].k,dur:wz.cur.dur||0,lo:p.lo,hi:p.hi});
+  if(ph==='r')wz.n++;
+  wz.ph=NEXT[ph];wz.f='dur';wz.cur={};wPrompt();
+}
+function wUndo(){if(!wz.hist.length){wMsg('Назад вже нікуди.');return}Object.assign(wz,JSON.parse(wz.hist.pop()));wMsg('Повернув на крок назад.');wPrompt()}
+function wStop(){wz.cur={};wz.ph='e2';wz.f='dur';wMsg('Інтервали закінчено.');wPrompt()}
+function wSame(){
+  let k=-1;for(let j=wz.list.length-1;j>0;j--)if(wz.list[j].kind==='r'&&wz.list[j-1].kind==='i'){k=j-1;break}
+  if(k<0){wMsg('Немає попереднього інтервалу, щоб повторити.');return wPrompt()}
+  wz.list.push(Object.assign({},wz.list[k]),Object.assign({},wz.list[k+1]));wz.n++;wMsg('Додав ще один такий самий інтервал з відпочинком.');wPrompt()}
+function wBuild(list){
+  const same=(a,b)=>a.kind===b.kind&&a.dur===b.dur&&a.lo===b.lo&&a.hi===b.hi,cl=s=>({type:'step',name:s.name,dur:s.dur,lo:s.lo,hi:s.hi}),items=[];
+  for(let k=0;k<list.length;){
+    const a=list[k],b=list[k+1];
+    if(a.kind==='i'&&b&&b.kind==='r'){let n=1,j=k+2;while(list[j]&&list[j+1]&&same(list[j],a)&&same(list[j+1],b)){n++;j+=2}
+      if(n>1){items.push({type:'rep',n,steps:[cl(a),cl(b)]});k=j;continue}}
+    items.push(cl(a));k++}
+  return items}
+function wFinish(){
+  if(!wz)return;wStopMic();
+  const items=wBuild(wz.list);
+  if(!items.length){wMsg('Ще немає жодного етапу.');return}
+  const d=new Date(),p={id:'p'+Date.now(),name:'Покроково '+d.getDate()+'.'+String(d.getMonth()+1).padStart(2,'0'),items};
+  wz=null;$('wz').hidden=true;wSpeak('Готово. Перевір програму і збережи.');openEd(-1,p)}
+$('pWiz').onclick=wStart;
+$('wzClose').onclick=()=>{wStopMic();try{speechSynthesis.cancel()}catch(e){}wz=null;$('wz').hidden=true;renderPL();$('ps').hidden=false};
+$('wzMic').onclick=()=>{if(wOn){wStopMic();return}wNoMic=false;wFails=0;wListen()};
+$('wzOk').onclick=()=>{const v=$('wzIn').value;$('wzIn').value='';wHandle(v)};
+$('wzIn').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('wzOk').click()}});
+$('wzChips').onclick=e=>{const b=e.target.closest('[data-v]');if(b){wStopMic();wHandle(b.dataset.v)}};
+$('wzCtl').onclick=e=>{const b=e.target.closest('[data-c]');if(!b)return;wStopMic();const c=b.dataset.c;
+  if(c==='back')wUndo();else if(c==='fin')wFinish();else if(c==='stop'){snap();wStop()}else if(c==='same'){snap();wSame()}else if(c==='skip'){snap();wz.cur={};wz.f='dur';wz.ph=NEXT[wz.ph];wPrompt()}};
+$('wzRep').onclick=()=>{if(wz)wPrompt()};
+let wr={lo:118,hi:136};
+function wrShow(){$('wzLo').textContent=wr.lo;$('wzHi').textContent=wr.hi}
+function wrStep(k,d){let v=wr[k]+d;v=k==='lo'?Math.max(40,Math.min(v,wr.hi-2)):Math.min(230,Math.max(v,wr.lo+2));wr[k]=v;wrShow()}
+document.querySelectorAll('[data-w]').forEach(b=>{
+  let t1=null,t2=null;const go=()=>{wStopMic();wrStep(b.dataset.w,+b.dataset.s)};
+  const stop=()=>{clearTimeout(t1);clearInterval(t2);t1=t2=null};
+  b.addEventListener('pointerdown',e=>{e.preventDefault();go();t1=setTimeout(()=>{t2=setInterval(go,90)},450)});
+  ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,stop));
+  b.addEventListener('click',e=>{if(e.detail===0)go()});
+});
+$('wzRok').onclick=()=>{wStopMic();wHandle(wr.lo+'-'+wr.hi)};
+
+/* список */
+function renderPL(){$('pl').innerHTML=P.length?P.map((p,i)=>'<div class="pc"><h4>'+esc(p.name||'Без назви')+'</h4><p>'+esc(sumTxt(p))+'</p><div class="bts"><button class="btn pri" data-go="'+i+'">▶ Почати</button><button class="btn" data-ed="'+i+'">✎ Змінити</button><button class="btn" data-cp="'+i+'">Копія</button></div></div>').join(''):'<p class="hint">Програм поки немає.</p>'}
+$('pl').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(d.go!=null){$('ps').hidden=true;startProg(P[+d.go])}
+  else if(d.ed!=null)openEd(+d.ed);
+  else if(d.cp!=null){const c=JSON.parse(JSON.stringify(P[+d.cp]));c.id='p'+Date.now();c.name+=' (копія)';P.splice(+d.cp+1,0,c);saveP();renderPL()}};
+$('bProg').onclick=()=>{renderPL();$('ps').hidden=false;document.querySelector('#ps .pn').scrollTop=0};
+$('psClose').onclick=()=>{$('ps').hidden=true};
+$('ps').onclick=e=>{if(e.target.id==='ps')$('ps').hidden=true};
+$('pNew').onclick=()=>openEd(-1);
+
+/* редактор */
+let ed=null,edIdx=-1,delArm=false;
+function openEd(i,draft){$('peHint').hidden=!draft;edIdx=i;ed=draft?draft:i<0?{id:'p'+Date.now(),name:'',items:[st('Розминка',600,1)]}:JSON.parse(JSON.stringify(P[i]));
+  $('peName').value=ed.name;$('peDel').hidden=i<0;delArm=false;$('peDel').textContent='Видалити програму';
+  renderEd();$('ps').hidden=true;$('pe').hidden=false;document.querySelector('#pe .pn').scrollTop=0}
+function zoneOpts(lo,hi){const zs=zones(),k=zs.findIndex(z=>z.lo===+lo&&z.hi===+hi);return'<option value="">свій</option>'+zs.map((z,i)=>'<option value="'+i+'"'+(i===k?' selected':'')+'>Зона '+(i+1)+'</option>').join('')}
+const mv=p=>'<button class="mini" data-a="up" data-t="'+p+'" aria-label="Вище">↑</button><button class="mini" data-a="dn" data-t="'+p+'" aria-label="Нижче">↓</button><button class="mini" data-a="del" data-t="'+p+'" aria-label="Видалити">✕</button>';
+function stepH(s,p){const d=+s.dur||0,m=Math.floor(d/60),x=d%60;
+  return'<div class="stp"><div class="sr"><input class="nm" list="names" data-p="'+p+'.name" value="'+esc(s.name)+'" aria-label="Назва етапу">'+mv(p)+'</div>'
+  +'<div class="sr"><span class="lb">Час</span><input type="number" min="0" inputmode="numeric" data-p="'+p+'.dur" data-part="m" value="'+m+'" aria-label="Хвилини">хв<input type="number" min="0" max="59" inputmode="numeric" data-p="'+p+'.dur" data-part="s" value="'+x+'" aria-label="Секунди">с'+(d?'':'<small>Без часу: етап триває, доки не натиснеш «Далі»</small>')+'</div>'
+  +'<div class="sr"><span class="lb">Ціль</span><select data-z="'+p+'" aria-label="Зона">'+zoneOpts(s.lo,s.hi)+'</select><input type="number" inputmode="numeric" data-p="'+p+'.lo" value="'+(+s.lo)+'" aria-label="Від">–<input type="number" inputmode="numeric" data-p="'+p+'.hi" value="'+(+s.hi)+'" aria-label="До"></div></div>'}
+function renderEd(){
+  $('peList').innerHTML=ed.items.map((it,i)=>it.type==='rep'
+    ?'<div class="blk"><div class="sr"><b>Повтори ×</b><input type="number" min="1" inputmode="numeric" data-p="items.'+i+'.n" value="'+(+it.n)+'" aria-label="Кількість повторів"><span style="flex:1"></span>'+mv('items.'+i)+'</div>'+it.steps.map((s,j)=>stepH(s,'items.'+i+'.steps.'+j)).join('')+'<div class="bts"><button class="btn" data-a="addIn" data-t="items.'+i+'">+ етап у блок</button></div></div>'
+    :stepH(it,'items.'+i)).join('');
+  $('peSum').textContent='Разом: '+sumTxt(ed)}
+function ref(path){const k=path.split('.');let o=ed;for(let i=0;i<k.length-1;i++)o=o[k[i]];return[o,k[k.length-1]]}
+let edT=0;const reEd=()=>{clearTimeout(edT);edT=setTimeout(renderEd,0)};
+$('peList').addEventListener('change',e=>{const el=e.target;
+  if(el.dataset.z!=null){const[o,k]=ref(el.dataset.z),s=o[k];if(el.value!==''){const z=zones()[+el.value];s.lo=z.lo;s.hi=z.hi}reEd();return}
+  const p=el.dataset.p;if(!p)return;const[o,k]=ref(p);
+  if(el.dataset.part){const r=el.closest('.sr'),m=+r.querySelector('[data-part=m]').value||0,s=+r.querySelector('[data-part=s]').value||0;o[k]=Math.max(0,Math.round(m)*60+Math.max(0,Math.min(59,Math.round(s))));reEd();return}
+  if(k==='name'){o[k]=el.value;return}
+  let v=Math.round(+el.value);
+  if(k==='n')v=Math.max(1,Math.min(50,v||1));else v=Math.max(40,Math.min(230,v||0));
+  o[k]=v;if(o.lo>=o.hi){if(k==='lo')o.hi=o.lo+2;else o.lo=o.hi-2}
+  reEd()});
+$('peList').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,[arr,k]=ref(b.dataset.t);
+  if(a==='addIn')arr[k].steps.push(st('Інтервал',60,4));
+  else{const i=+k;if(a==='del')arr.splice(i,1);else{const j=a==='up'?i-1:i+1;if(j<0||j>=arr.length)return;[arr[i],arr[j]]=[arr[j],arr[i]]}}
+  renderEd()});
+$('peAddS').onclick=()=>{ed.items.push(st('Рівний',300,2));renderEd()};
+$('peAddB').onclick=()=>{ed.items.push({type:'rep',n:4,steps:[st('Інтервал',60,4),st('Відпочинок',120,0,100,130)]});renderEd()};
+$('peSave').onclick=()=>{ed.name=$('peName').value.trim()||'Без назви';if(edIdx<0)P.push(ed);else P[edIdx]=ed;saveP();$('pe').hidden=true;renderPL();$('ps').hidden=false};
+$('peCancel').onclick=()=>{$('pe').hidden=true;renderPL();$('ps').hidden=false};
+$('peDel').onclick=()=>{if(!delArm){delArm=true;$('peDel').textContent='Точно? Натисни ще раз';return}P.splice(edIdx,1);saveP();$('pe').hidden=true;renderPL();$('ps').hidden=false};
+
+/* виконання */
+let run=null;
+function cur(){return run&&run.st[run.i]}
+function elapsed(){return run.acc+(run.paused?0:Date.now()-run.t0)}
+function tone(f,d){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain(),t0=ac.currentTime;o.frequency.value=f;o.connect(g);g.connect(ac.destination);g.gain.setValueAtTime(.0001,t0);g.gain.exponentialRampToValueAtTime(.5,t0+.02);g.gain.exponentialRampToValueAtTime(.0001,t0+d);o.start(t0);o.stop(t0+d+.02)}
+function startProg(p){const f=flat(p);if(!f.length)return;audio();run={name:p.name,st:f,i:-1};app.classList.add('running');$('run').hidden=false;nextStage(true);wake()}
+function nextStage(first){
+  run.i++;if(run.i>=run.st.length){finish();return}
+  if(!first)tone(990,.35);
+  Object.assign(run,{t0:Date.now(),acc:0,extra:0,paused:false,b:{}});outSince=null;lastAlert=Date.now();
+  const s=cur();
+  setTimeout(()=>say(s.name+(s.rep?', '+s.rep.replace('/',' з '):'')+'. Ціль '+s.lo+' – '+s.hi+'. '+(+s.dur?durW(+s.dur):'Без обмеження часу')),first?0:450);
+  renderRun();render()}
+function closeRun(){run=null;app.classList.remove('running');$('run').hidden=true;fit();render()}
+function finish(){tone(990,.6);setTimeout(()=>say('Програму завершено'),700);note('Програму «'+run.name+'» завершено.');setTimeout(()=>note(''),15000);closeRun()}
+function renderRun(){if(!run)return;const s=cur(),el=elapsed(),d=+s.dur*1000+run.extra;
+  $('rName').textContent=s.name+(s.rep?' '+s.rep:'');$('rPos').textContent='етап '+(run.i+1)+' з '+run.st.length;
+  if(+s.dur){$('rTime').textContent=mmss(Math.ceil(Math.max(0,d-el)/1000));$('rBar').style.width=Math.min(100,el/d*100)+'%'}
+  else{$('rTime').textContent=mmss(Math.floor(el/1000));$('rBar').style.width='0'}
+  $('rTime').classList.toggle('open',!+s.dur);
+  const n=run.st[run.i+1];$('rNext').textContent=n?'Далі: '+n.name+(n.rep?' '+n.rep:'')+' · '+(+n.dur?mmss(+n.dur):'без часу')+' · '+n.lo+'–'+n.hi:'Далі: кінець програми';
+  $('rPause').textContent=run.paused?'▶':'⏸';$('rSkip').classList.toggle('pri',!+s.dur);$('rPlus').style.visibility=+s.dur?'':'hidden'}
+setInterval(()=>{if(!run||run.paused)return;const s=cur();
+  if(+s.dur){const rem=+s.dur*1000+run.extra-elapsed();
+    [3,2,1].forEach(k=>{if(rem<=k*1000&&rem>(k-1)*1000&&!run.b[k]){run.b[k]=1;tone(660,.12)}});
+    if(rem<=0){nextStage();return}}
+  renderRun()},200);
+$('rPlus').onclick=()=>{if(!run)return;run.extra+=30000;run.b={};renderRun()};
+$('rPause').onclick=()=>{if(!run)return;if(run.paused){run.t0=Date.now();run.paused=false}else{run.acc+=Date.now()-run.t0;run.paused=true}renderRun()};
+$('rSkip').onclick=()=>{if(run)nextStage()};
+let stopArm=null;
+$('rStop').onclick=()=>{if(!run)return;if(!stopArm){$('rStop').textContent='Стоп?';stopArm=setTimeout(()=>{stopArm=null;$('rStop').textContent='■'},3000);return}clearTimeout(stopArm);stopArm=null;$('rStop').textContent='■';closeRun()};
+
+setInterval(()=>{
+  render();
+  if(S.vEvery&&active&&last.b&&Date.now()-last.t<5000&&Date.now()-lastSpoke>=S.vEvery*1000){
+    lastSpoke=Date.now();const z=zoneOf(last.b);say(S.vZone&&z?last.b+', зона '+z:String(last.b));
+  }
+},1000);
+
+resetSess();apply();
+}
+</script>
+</body>
+</html>
